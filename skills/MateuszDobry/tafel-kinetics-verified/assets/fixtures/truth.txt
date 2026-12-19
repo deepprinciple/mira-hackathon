@@ -1,0 +1,1 @@
+Simulated: b=107.6 mV/dec (alpha 0.55), j0=0.50 mA/cm2, Ru=2.0 ohm cm2, jlim=100 mA/cm2, area 0.0707 cm2, E vs RHE, 1.2% noise
