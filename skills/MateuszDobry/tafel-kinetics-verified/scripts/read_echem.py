@@ -35,7 +35,7 @@ def _num(s):
 
 
 def _unit(name, table):
-    m = re.search(r"[/(\[]\s*([a-zA-Zµμ]+)", name)
+    m = re.search(r"[/(\[]\s*([a-zA-Zµμ]+)", name) or re.search(r"_([a-zA-Zµμ]+)(?:_?cm2)?$", name)
     if not m:
         return None
     return table.get(m.group(1).lower().replace("cm2", ""))
@@ -56,8 +56,16 @@ def _pick(header, patterns, forced):
 
 def read_generic(text):
     lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        sys.exit("The file is empty.")
     sample = "\n".join(lines[:50])
-    delim = "\t" if "\t" in sample else (";" if sample.count(";") > sample.count(",") else ",")
+    semis = [ln.count(";") for ln in lines[:50]]
+    if "\t" in sample:
+        delim = "\t"
+    elif min(semis) >= 1 and len(set(semis)) == 1:
+        delim = ";"          # same number of semicolons on every line: semicolon-separated (decimal commas possible)
+    else:
+        delim = ";" if sample.count(";") > sample.count(",") else ","
     if delim == "," and re.search(r"\d,\d", sample) and ";" not in sample and "\t" not in sample:
         # could be decimal comma with space separation
         if len(lines[-1].split(",")) == 2 and " " in lines[-1]:
@@ -68,15 +76,20 @@ def read_generic(text):
     header, data = None, []
     for r in rows:
         try:
-            data.append([_num(c) for c in r if c.strip() != ""])
+            # keep column positions: an empty cell becomes NaN instead of shifting the columns
+            data.append([_num(c) if c.strip() != "" else float("nan") for c in r])
         except ValueError:
             if not data:
                 header = [c.strip() for c in r]
             continue
-    width = min(len(r) for r in data)
-    arr = np.array([r[:width] for r in data])
+    if not data:
+        sys.exit("No numeric rows found in the file.")
+    width = max(len(r) for r in data)
+    arr = np.full((len(data), width), np.nan)
+    for k, r in enumerate(data):
+        arr[k, :len(r)] = r
     if header is None or len(header) < width:
-        header = [f"col{i}" for i in range(width)]
+        header = (header or []) + [f"col{i}" for i in range(len(header or []), width)]
     return header[:width], arr
 
 

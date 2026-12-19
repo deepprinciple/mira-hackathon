@@ -140,7 +140,7 @@ def find_plateaus(x, y, bl, tol=0.10, min_decades=0.4, min_points=8):
 def tafel_slope_plot(eta, j, d, f):
     """Full local-slope analysis. Returns dict with profile and plateaus."""
     eta_k, lj, ok = corrected_curve(eta, j, d, f)
-    o = np.argsort(lj[ok])
+    o = np.argsort(lj[ok], kind="stable")
     x, y = lj[ok][o], eta_k[ok][o]
     if len(x) < 10:
         return {"plateaus": [], "profile": None, "note": "too few corrected points"}

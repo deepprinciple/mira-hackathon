@@ -178,3 +178,9 @@ Results are written to `benchmark_summary.json`. Main metrics:
   misses the truth.
 
 See the project test report for the numbers of the current version.
+
+**Plateau interval under UNRELIABLE.** We checked the plateau CI against the local true slope on the 9 distinct
+benchmark curves with a potential-dependent transfer coefficient where a plateau was reported (script
+`plat_cov.py`): it covered the truth in 4 of 9 (|err|/half-width median 1.0, max 3.8). Nine curves are too few to
+calibrate an inflation factor without overfitting, so the skill does not widen it; it labels the interval as a
+lower bound on the uncertainty instead.

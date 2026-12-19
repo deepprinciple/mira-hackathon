@@ -215,7 +215,7 @@ def _starts(model, eta, j, f):
     # rough initial guesses from the data
     lj = np.log10(j)
     starts = []
-    o = np.argsort(eta)
+    o = np.argsort(eta, kind="stable")
     e_s, lj_s = eta[o], lj[o]
     k = max(len(e_s) // 3, 3)
     try:  # data-driven start from the middle third of the curve
@@ -338,7 +338,7 @@ def fit_all(eta, j, f, models=None, init=None):
 # --------------------------------------------------------------------------
 def window_scan(eta, j, min_decades=1.0, min_points=5, min_eta=0.0):
     """Linear fits eta = a + b log10 j over all contiguous windows spanning >= min_decades."""
-    order = np.argsort(eta)
+    order = np.argsort(eta, kind="stable")
     e, lj = eta[order], np.log10(j[order])
     res = []
     n = len(e)
@@ -360,7 +360,7 @@ def window_scan(eta, j, min_decades=1.0, min_points=5, min_eta=0.0):
 
 def naive_best_r2(eta, j, width_V=0.08, min_points=5):
     """What an unguided analyst/agent typically does: most linear fixed-width window."""
-    order = np.argsort(eta)
+    order = np.argsort(eta, kind="stable")
     e, lj = eta[order], np.log10(j[order])
     best = None
     for lo in np.arange(e.min(), e.max() - width_V, 0.005):
@@ -412,7 +412,7 @@ def self_check(eta, j, f, fits, weights, n_sim=40, seed=0, models=None, max_riva
         jclean = forward_current(eta, fg.d, f)
         # noise for the simulations: half Gaussian, half a moving-block bootstrap of this curve's own
         # residuals (keeps their real autocorrelation, heavy tails and any structured misfit)
-        o = np.argsort(eta)
+        o = np.argsort(eta, kind="stable")
         with np.errstate(divide="ignore", invalid="ignore"):
             res_o = (np.log(j) - np.log(np.clip(jclean, 1e-300, None)))[o]
         res_o = res_o[np.isfinite(res_o)]
@@ -463,7 +463,7 @@ def slope_consistency(eta, j, f, fit):
     with the nuisance terms (Ru, jlim, background) frozen at the full-fit values.
     A real single Tafel slope gives the same alpha in both halves; a curved Tafel plot
     (potential-dependent mechanism or transfer coefficient, unmodelled artefacts) does not."""
-    o = np.argsort(eta)
+    o = np.argsort(eta, kind="stable")
     e, jj = eta[o], j[o]
     h = len(e) // 2
     if h < 8:
@@ -501,7 +501,7 @@ def slope_consistency(eta, j, f, fit):
 
 def residual_runs(eta, j, f, fit):
     """Wald-Wolfowitz runs test on residual signs ordered by eta (systematic misfit detector)."""
-    r = residuals(fit.model, fit.p, eta[np.argsort(eta)], j[np.argsort(eta)], f)
+    r = residuals(fit.model, fit.p, eta[np.argsort(eta, kind="stable")], j[np.argsort(eta, kind="stable")], f)
     sgn = r > 0
     n1, n2 = int(sgn.sum()), int((~sgn).sum())
     if n1 == 0 or n2 == 0:
@@ -516,7 +516,7 @@ def residual_runs(eta, j, f, fit):
 def residual_ar1(eta, j, f, fit):
     """Lag-1 autocorrelation of residuals ordered by eta and the matching variance inflation
     sqrt((1+rho)/(1-rho)) (effective-sample-size correction for correlated misfit/noise)."""
-    o = np.argsort(eta)
+    o = np.argsort(eta, kind="stable")
     r = residuals(fit.model, fit.p, eta[o], j[o], f)
     r = r - r.mean()
     den = float(np.sum(r * r))

@@ -6,7 +6,7 @@ license: MIT
 compatibility: "Python 3.10+ with numpy, scipy, matplotlib (preinstalled in most sandboxes). Fully offline, no network access. Typical runtime 1-20 s per curve."
 metadata:
   author: MateuszDobry
-  version: "1.2.0"
+  version: "1.2.4"
   team: MikroBober
 ---
 
@@ -59,6 +59,9 @@ or a comparison with literature, ask the user before continuing. Do not guess.
    python <SKILL_DIR>/scripts/read_echem.py lsv.mpt --out curve.csv
    ```
    Use `--e-col/--i-col` and `--e-unit/--i-unit` if the detection is wrong. Binary `.mpr`: ask the user for a text export.
+   Units and reference electrode: when `--potential-unit` is not given, a column name with "mV" is read as mV.
+   A potential column named vs Ag/AgCl, SCE, Hg/HgO, MSE, SHE or NHE is refused until `--ref-offset` is given.
+   A column that is a current (not a density) without `--area` is accepted but flagged (j0 is then per electrode).
    Optional sanity check of the installation (about 1 min): `python <SKILL_DIR>/scripts/self_test.py`
 3. Run the analysis (non-interactive, writes to `--out`):
    ```bash
@@ -120,6 +123,11 @@ model, the verdict, and every flag in plain language.
   `n_raw_points`) to quote when asked which region was used. The script's last printed lines
   (`region: ...` and `FINAL ...`) are the answer.
 - If it is `model`, the plateau confirms the model slope; say so.
+- If `final_answer.reliable` is false (verdict UNRELIABLE and no kinetic plateau), say that this curve gives no
+  reliable Tafel slope and do not quote b as a result. If the basis is a plateau while the verdict is UNRELIABLE,
+  give the plateau value only together with its region and the verdict: the plateau interval is not calibrated
+  by the self-check and is too narrow (it covered the local true slope in 4 of 9 benchmark drift curves), so call it
+  a lower bound on the uncertainty (`final_answer.note`).
 
 Then:
 
@@ -140,12 +148,13 @@ python <SKILL_DIR>/scripts/tafel_analyze.py <SKILL_DIR>/assets/example_her.csv \
     --reaction her --current-unit A --area 0.0707 --out tafel_out
 ```
 
-**Printed:** `CORRECTED: b = 107.80 mV/dec [106.46, 109.13]; model BV+R+ML; results in tafel_out/`
+**Printed:** `VERIFIED: b = 107.31 mV/dec [106.31, 108.31]; model BV+R+ML; report basis: model; results in tafel_out/`
 
-**Report to the user:** Tafel slope 108 mV/dec (95% CI 106–109), j0 = 0.50 mA/cm² (0.49–0.51),
-uncompensated resistance about 1.9 Ω·cm² and a mass-transport limit at high current
-were detected and modelled. The self-check showed that a plain fit would cover the
-truth only about 79% of the time, so the interval was widened (x1.2).
+**Report to the user:** Tafel slope 107 mV/dec (95% CI 106–108), j0 = 0.50 mA/cm² (0.495–0.506),
+uncompensated resistance about 2.0 Ω·cm² and a mass-transport limit at high current
+were detected and modelled; the local Tafel-slope plateau confirms the model slope.
+The self-check showed that the plain fit covers the truth about 91% of the time, so the
+interval was widened slightly (×1.06).
 Classical 1-decade linear windows on this curve give anything from 99 to 274 mV/dec,
 so a hand-picked "linear region" is not reliable here. 118.3 mV/dec (Volmer, α = 0.5) lies outside the
 interval: the data do not support a pure Volmer-limited mechanism; mixed control is more likely.

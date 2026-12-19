@@ -1,0 +1,1 @@
+b=118.3 mV/dec (alpha 0.5), j0=1.0 mA/cm2, Ru=1.5 ohm cm2, jlim=158 mA/cm2, area 0.196 cm2, E vs RHE

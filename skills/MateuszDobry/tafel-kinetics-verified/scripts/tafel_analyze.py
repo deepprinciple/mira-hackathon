@@ -22,6 +22,7 @@ import sys
 
 sys.dont_write_bytecode = True  # the skill folder is read-only at run time
 
+import re
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,37 +42,81 @@ CARDINAL["hor"] = CARDINAL["her"]
 def load_table(path, e_col=None, j_col=None):
     with open(path, newline="", encoding="utf-8-sig") as fh:
         text = fh.read()
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        sys.exit(f"{path}: the file is empty.")
     try:
-        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t ")
-        delim = dialect.delimiter
+        delim = csv.Sniffer().sniff("\n".join(lines[:50]), delimiters=",;\t ").delimiter
     except csv.Error:
-        delim = ","
-    rows = [r for r in csv.reader(text.splitlines(), delimiter=delim) if any(c.strip() for c in r)]
+        delim = ";" if lines[0].count(";") else ("\t" if "\t" in lines[0] else ",")
+    rows = list(csv.reader(lines, delimiter=delim))
+    if delim == " ":
+        rows = [[c for c in r if c != ""] for r in rows]
+    # decimal commas are only possible when the delimiter is not a comma
+    comma_dec = delim != "," and any(re.fullmatch(r"\s*-?\d+,\d+([eE][-+]?\d+)?\s*", c) for r in rows[1:20] for c in r)
+
+    def num(c):
+        c = c.strip()
+        if comma_dec:
+            c = c.replace(",", ".")
+        return float(c)
+
     header = None
     try:
-        [float(c) for c in rows[0] if c.strip()]
+        [num(c) for c in rows[0] if c.strip()]
     except ValueError:
         header = [c.strip() for c in rows[0]]
         rows = rows[1:]
-    data = []
-    for r in rows:
-        vals = [c for c in r if c.strip() != ""]
-        try:
-            data.append([float(c) for c in vals])
-        except ValueError:
-            continue
-    width = min(len(r) for r in data)
-    arr = np.array([r[:width] for r in data])
 
     def pick(col, default):
         if col is None:
             return default
         if header and col in header:
             return header.index(col)
-        return int(col)
+        try:
+            return int(col)
+        except ValueError:
+            sys.exit(f"Column '{col}' not found. Columns: {header}")
 
     ie, ij = pick(e_col, 0), pick(j_col, 1)
-    return arr[:, ie], arr[:, ij], header
+    E, I = [], []
+    for r in rows:
+        try:
+            e, i = num(r[ie]), num(r[ij])
+        except (ValueError, IndexError):
+            continue
+        E.append(e)
+        I.append(i)
+    if len(E) == 0:
+        cols = header if header else f"{max(len(r) for r in rows) if rows else 0} unnamed columns"
+        sys.exit(f"{path}: no numeric rows found in columns {ie} and {ij} (columns: {cols}). "
+                 "Use --e-col / --j-col to pick the potential and current columns.")
+    names = (header[ie] if header and ie < len(header) else None, header[ij] if header and ij < len(header) else None)
+    return np.array(E, float), np.array(I, float), names
+
+
+def check_header_units(names, a):
+    """Refuse silent unit / reference mistakes that the header reveals; return extra flags."""
+    flags = []
+    en, jn = [(n or "").lower().replace(" ", "") for n in names]
+    if a.potential_unit is None:
+        a.potential_unit = "mV" if re.search(r"(^|[^a-z])mv", en) else "V"
+    elif a.potential_unit == "V" and re.search(r"(^|[^a-z])mv", en):
+        sys.exit(f"The potential column is named '{names[0]}' (mV) but --potential-unit V was given.")
+    refs = {"agcl": "Ag/AgCl", "sce": "SCE", "hgo": "Hg/HgO", "mse": "Hg/Hg2SO4", "she": "SHE", "nhe": "NHE"}
+    for key, name in refs.items():
+        if key in en and "rhe" not in en and a.ref_offset is None:
+            sys.exit(f"The potential column '{names[0]}' looks like a potential vs {name}, not vs RHE. "
+                     f"Give --ref-offset (V added to convert to RHE, e.g. E_RHE = E_{name} + offset) "
+                     "or rename the column if it is already vs RHE.")
+    if a.ref_offset is None:
+        a.ref_offset = 0.0
+    density = any(k in jn for k in ("cm2", "cm^2", "cm-2", "/cm", "density")) or re.match(r"j(_|\(|\[|$)", jn) is not None
+    current = re.match(r"(i|current)(_|\(|\[|$)", jn) is not None and not density
+    if current and not a.area:
+        flags.append(f"The current column '{names[1]}' looks like a current, not a current density, and no --area was given: "
+                     "j0 is then per electrode, not per cm2.")
+    return flags
 
 
 REACTIONS = {  # equilibrium potential vs RHE (V), branch
@@ -101,7 +146,7 @@ def prepare(E, I, args):
     eta = np.abs(E - eq)
     jm = np.abs(j)
     keep &= np.isfinite(eta) & np.isfinite(jm) & (jm > 0) & (eta >= args.min_eta)
-    o = np.argsort(eta[keep])
+    o = np.argsort(eta[keep], kind="stable")
     return eta[keep][o], jm[keep][o]
 
 
@@ -183,7 +228,7 @@ def analyze(eta, j, T=298.15, n_sim=100, seed=0, min_decades=1.0, reaction="her"
         flags.append("A potential-independent background current (capacitive/parasitic) dominates the low-overpotential points; low-current data are not kinetic.")
     if wR > 0.5 and fb.d["Ru"] > 0:
         flags.append(f"Uncompensated resistance detected (Ru = {fb.d['Ru']:.3g} ohm cm2); raw-curve slopes are biased.")
-    if wML > 0.5:
+    if wML > 0.5 and fb.d.get("ljl") is not None and j.max() / 10 ** fb.d["ljl"] > 0.05:
         flags.append("Mass-transport limitation detected at high current; high-current points are not kinetic.")
     if j0_extrap_dec > 2:
         flags.append(f"j0 is extrapolated {j0_extrap_dec:.1f} decades below the lowest measured current; treat as order-of-magnitude.")
@@ -338,10 +383,10 @@ def main(argv=None):
     p.add_argument("data", help="CSV/TXT with potential and current columns")
     p.add_argument("--e-col", default=None, help="potential column name or 0-based index (default 0)")
     p.add_argument("--j-col", default=None, help="current column name or 0-based index (default 1)")
-    p.add_argument("--potential-unit", choices=["V", "mV"], default="V")
+    p.add_argument("--potential-unit", choices=["V", "mV"], default=None, help="default: from the column name (mV if it says mV), else V")
     p.add_argument("--current-unit", choices=["A", "mA", "uA"], default="mA")
     p.add_argument("--area", type=float, default=None, help="electrode area in cm2 (omit if current is already a density)")
-    p.add_argument("--ref-offset", type=float, default=0.0, help="V added to convert the potential to RHE")
+    p.add_argument("--ref-offset", type=float, default=None, help="V added to convert the potential to RHE (required when the column says Ag/AgCl, SCE, Hg/HgO ...)")
     p.add_argument("--reaction", choices=["her", "hor", "oer", "orr", "custom"], default="her",
                    help="sets the equilibrium potential vs RHE and the branch (custom: give --eq-potential and --branch)")
     p.add_argument("--eq-potential", type=float, default=None, help="override equilibrium potential vs RHE (V)")
@@ -356,14 +401,20 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="tafel_out")
     a = p.parse_args(argv)
-    E, I, _ = load_table(a.data, a.e_col, a.j_col)
+    E, I, names = load_table(a.data, a.e_col, a.j_col)
+    extra_flags = check_header_units(names, a)
+    if a.potential_unit == "V" and np.nanmax(np.abs(E)) > 5:
+        sys.exit(f"Column '{names[0] or 0}' (used as the potential) has values up to {np.nanmax(np.abs(E)):.0f}. "
+                 "If it is in mV use --potential-unit mV; if it is not the potential column (e.g. an index) pick the "
+                 "right columns with --e-col / --j-col.")
     eta, j = prepare(E, I, a)
     if len(eta) < 10:
         sys.exit("Fewer than 10 usable points on the reaction branch; check --reaction, sign and units.")
     if a.reaction == "custom" and (a.eq_potential is None or a.branch is None):
         sys.exit("--reaction custom needs --eq-potential and --branch.")
     res = analyze(eta, j, T=a.temperature, n_sim=a.n_sim, seed=a.seed, reaction=a.reaction, ru_max=a.ru_max)
-    res["input"] = {"file": os.path.basename(a.data), "reaction": a.reaction, "area_cm2": a.area,
+    res["flags"] = extra_flags + res["flags"]
+    res["input"] = {"file": os.path.basename(a.data), "potential_unit": a.potential_unit, "current_unit": a.current_unit, "reaction": a.reaction, "area_cm2": a.area,
                     "ref_offset_V": a.ref_offset, "ir_known_ru": a.ir_known_ru, "ir_correct": a.ir_correct,
                     "n_points_used": int(len(eta))}
     # measured potential range of each plateau (in the same scale as the input, RHE after --ref-offset)
@@ -389,6 +440,16 @@ def main(argv=None):
         fa["j_measured_mA_cm2"] = [float(j.min() * 1000), float(j.max() * 1000)]
         fa["n_raw_points"] = int(len(eta))
         fa["region_note"] = "global model uses the whole reaction branch; the confirming plateau is in local_tafel_slopes" if res["local_tafel_slopes"]["plateaus"] else "global model uses the whole reaction branch"
+    # intervals of a positive quantity cannot go below zero
+    for blk in (fa.get("b_mV_dec"), fa.get("j0_mA_cm2")):
+        if blk and "ci95" in blk:
+            blk["ci95"] = [max(0.0, blk["ci95"][0]), blk["ci95"][1]]
+    fa["reliable"] = not (res["verdict"] == "UNRELIABLE" and res["recommended_report"] != "plateaus")
+    if res["recommended_report"] == "plateaus" and res["verdict"] == "UNRELIABLE":
+        fa["note"] = ("global model UNRELIABLE; the plateau slope and CI describe only the stated region and are not "
+                      "calibrated by the self-check (on benchmark curves with a potential-dependent slope the plateau CI covered the "
+                      "local true slope in only 4 of 9 cases, so treat it as a lower bound on the uncertainty); "
+                      "report them with that region and the verdict")
     write_outputs(res, eta, j, a.out, T=a.temperature)
     b = res["tafel_slope_mV_dec"]
     print(f"{res['verdict']}: b = {b['value']:.2f} mV/dec [{b['ci95'][0]:.2f}, {b['ci95'][1]:.2f}]; "
@@ -401,7 +462,10 @@ def main(argv=None):
     fa = res["final_answer"]
     if "E_range_V" in fa:
         print(f"  region: E {fa['E_range_V'][0]:.4f} to {fa['E_range_V'][1]:.4f} V, |j| {fa['j_measured_mA_cm2'][0]:.3g}-{fa['j_measured_mA_cm2'][1]:.3g} mA/cm2, {fa['n_raw_points']} measured points")
-    print(f"FINAL ({fa['basis']}): b = {fa['b_mV_dec']['value']:.2f} [{fa['b_mV_dec']['ci95'][0]:.2f}, {fa['b_mV_dec']['ci95'][1]:.2f}] mV/dec" +
+    if not fa["reliable"]:
+        print("FINAL: no reliable Tafel slope for this curve (UNRELIABLE, no kinetic plateau); do not quote a single b.")
+    else:
+      print(f"FINAL ({fa['basis']}): b = {fa['b_mV_dec']['value']:.2f} [{fa['b_mV_dec']['ci95'][0]:.2f}, {fa['b_mV_dec']['ci95'][1]:.2f}] mV/dec" +
           (f"; j0 = {fa['j0_mA_cm2']['value']:.3g} [{fa['j0_mA_cm2']['ci95'][0]:.3g}, {fa['j0_mA_cm2']['ci95'][1]:.3g}] mA/cm2" if "j0_mA_cm2" in fa else ""))
 
 
